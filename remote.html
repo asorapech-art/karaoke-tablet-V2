@@ -1,190 +1,59 @@
 <!DOCTYPE html>
-<html lang="th" class="dark">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Karaoke V2.1 Remote</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <style>body { font-family: 'Prompt', sans-serif; background: #070910; color: #f8fafc; }</style>
-</head>
-<body class="min-h-screen flex flex-col max-w-md mx-auto pb-20">
-  <header class="sticky top-0 z-20 bg-slate-950/90 backdrop-blur border-b border-white/10 p-3.5 space-y-2">
-    <div class="flex items-center justify-between">
-      <div>
-        <h1 class="font-bold text-base text-white">🎤 รีโมตคาราโอเกะ V2.1</h1>
-        <p id="roleBadge" class="text-[11px] text-sky-400">โหมดแขก — ค้นหาและจองคิวเพลง</p>
-      </div>
-      <span id="qCount" class="px-2.5 py-1 rounded-full bg-indigo-600 text-xs font-bold">0 คิว</span>
-    </div>
-    <!-- Guest Nickname -->
-    <div class="flex items-center gap-2">
-      <span class="text-xs text-slate-400 shrink-0">ชื่อคนจอง:</span>
-      <input id="guestName" type="text" placeholder="ระบุชื่อเล่นของคุณ (เช่น พี่เอ)"
-        class="flex-1 bg-slate-900 border border-slate-700 focus:border-pink-400 rounded-lg px-2.5 py-1 text-xs text-white outline-none" />
-    </div>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Karaoke Remote V2.2</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;600;700&display=swap" rel="stylesheet">
+<style>body{background:#070910;color:#f8fafc;font-family:"Prompt",sans-serif}</style></head>
+<body class="min-h-screen flex flex-col max-w-md mx-auto p-4 gap-3">
+  <header class="flex items-center justify-between">
+    <div><h1 class="text-lg font-bold text-sky-300">🎤 Karaoke Remote V2.2</h1>
+    <p id="roleText" class="text-xs text-slate-400">กำลังเชื่อมต่อ...</p></div>
+    <input id="nickInput" placeholder="ชื่อเล่นของคุณ" class="w-32 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white" />
   </header>
-
-  <!-- Admin Remote Control Deck -->
-  <section id="adminDeck" class="hidden mx-3 mt-3 p-3 rounded-2xl bg-gradient-to-br from-indigo-950/80 to-pink-950/60 border border-pink-500/30 space-y-2">
-    <div class="text-[11px] font-semibold text-pink-300">👑 แผงควบคุมแท็บเล็ตระยะไกล (Admin)</div>
-    <div class="grid grid-cols-3 gap-1.5">
-      <button onclick="sendCmd('PLAY_PAUSE')" class="py-2 rounded-xl bg-sky-600 text-xs font-semibold">⏯ เล่น/หยุด</button>
-      <button onclick="sendCmd('NEXT')" class="py-2 rounded-xl bg-pink-600 text-xs font-semibold">⏭ ข้ามเพลง</button>
-      <button onclick="sendCmd('REPLAY')" class="py-2 rounded-xl bg-slate-700 text-xs font-semibold">↺ เริ่มใหม่</button>
+  <div id="adminDeck" class="hidden bg-slate-900/90 border border-pink-500/30 rounded-2xl p-3 space-y-2">
+    <div class="text-xs font-semibold text-pink-300">👑 แผงควบคุมผู้ดูแล (Admin)</div>
+    <div class="grid grid-cols-3 gap-1.5 text-xs">
+      <button onclick="sendCmd('PLAY_PAUSE')" class="py-2 rounded-xl bg-indigo-600 font-semibold">⏯ เล่น/หยุด</button>
+      <button onclick="sendCmd('NEXT')" class="py-2 rounded-xl bg-pink-600 font-semibold">⏭ ข้ามเพลง</button>
+      <button onclick="sendCmd('VOCAL','left')" class="py-2 rounded-xl bg-sky-600 font-semibold">🔇 ตัดเสียง L</button>
+      <button onclick="sendCmd('KEY_DELTA',-1)" class="py-2 rounded-xl bg-slate-800 font-bold">♭ ลดคีย์</button>
+      <button onclick="sendCmd('KEY_RESET',0)" class="py-2 rounded-xl bg-slate-800">คีย์ 0</button>
+      <button onclick="sendCmd('KEY_DELTA',1)" class="py-2 rounded-xl bg-slate-800 font-bold"># เพิ่มคีย์</button>
     </div>
-    <div class="grid grid-cols-4 gap-1.5">
-      <button onclick="sendCmd('VOCAL_MODE','stereo')" class="py-1.5 rounded-lg bg-slate-800 text-[11px]">Stereo</button>
-      <button onclick="sendCmd('VOCAL_MODE','left')" class="py-1.5 rounded-lg bg-slate-800 text-[11px]">ตัด(L)</button>
-      <button onclick="sendCmd('VOCAL_MODE','right')" class="py-1.5 rounded-lg bg-slate-800 text-[11px]">ตัด(R)</button>
-      <button onclick="sendCmd('VOCAL_MODE','cancel')" class="py-1.5 rounded-lg bg-slate-800 text-[11px]">ตัดกลาง</button>
-    </div>
-    <div class="grid grid-cols-3 gap-1.5">
-      <button onclick="sendCmd('KEY_DOWN')" class="py-1.5 rounded-lg bg-indigo-700 text-xs font-bold">♭ ลดคีย์</button>
-      <button onclick="sendCmd('KEY_RESET')" class="py-1.5 rounded-lg bg-slate-800 text-xs">คีย์ 0</button>
-      <button onclick="sendCmd('KEY_UP')" class="py-1.5 rounded-lg bg-pink-700 text-xs font-bold"># เพิ่มคีย์</button>
-    </div>
-  </section>
-
-  <div class="p-3 flex gap-1.5 sticky top-[102px] z-10 bg-[#070910]">
-    <input id="qInput" type="text" placeholder="ค้นหาเพลง, ศิลปิน หรือวางลิงก์ YouTube..."
-      class="flex-1 bg-slate-900 border border-slate-700 focus:border-sky-400 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
-    <button onclick="searchYT()" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold shrink-0">▶ YT</button>
   </div>
-
-  <div id="statusMsg" class="hidden mx-3 mb-2 px-3 py-2 rounded-xl bg-emerald-950/90 border border-emerald-500/40 text-emerald-200 text-xs text-center"></div>
-  <main id="results" class="flex-1 px-3 space-y-2"></main>
-
-  <nav class="fixed bottom-0 inset-x-0 max-w-md mx-auto bg-slate-950/95 border-t border-white/10 grid grid-cols-2 p-2 gap-2">
-    <button onclick="showTab('search')" id="btnS" class="py-2 rounded-xl bg-indigo-600 text-sm font-semibold">🔍 ค้นหาเพลง</button>
-    <button onclick="showTab('queue')" id="btnQ" class="py-2 rounded-xl bg-slate-800 text-sm font-semibold">🎵 คิวเพลง</button>
-  </nav>
-
-  <script>
-    const IS_ADMIN = "<?= role ?>" === "admin";
-    const PIN = "<?= pin ?>";
-    const SID = "<?= sid ?>";
-    let db = [], ytResults = null, queue = [], tab = 'search';
-
-    if (IS_ADMIN) {
-      document.getElementById('roleBadge').textContent = '👑 โหมดผู้ควบคุม (Admin)';
-      document.getElementById('adminDeck').classList.remove('hidden');
-    }
-
-    const nameInput = document.getElementById('guestName');
-    nameInput.value = localStorage.getItem('kv2_guest_name') || '';
-    nameInput.addEventListener('input', () => localStorage.setItem('kv2_guest_name', nameInput.value.trim()));
-
-    function toast(msg) {
-      const el = document.getElementById('statusMsg');
-      el.textContent = msg;
-      el.classList.remove('hidden');
-      setTimeout(() => el.classList.add('hidden'), 2500);
-    }
-
-    function sendCmd(action, value) {
-      google.script.run.withSuccessHandler(r => {
-        toast(r && r.success ? 'ส่งคำสั่งเรียบร้อย' : (r && r.message || 'ส่งไม่สำเร็จ'));
-      }).sendRemoteCommand({ action, value }, PIN, SID);
-    }
-
-    function loadAll() {
-      try {
-        const cached = localStorage.getItem('kv2_song_db_cache');
-        if (cached) { db = JSON.parse(cached); render(); }
-      } catch (e) {}
-      google.script.run.withSuccessHandler(d => {
-        db = d || [];
-        try { localStorage.setItem('kv2_song_db_cache', JSON.stringify(db)); } catch (e) {}
-        render();
-      }).getSongDatabase();
-      refreshQueue();
-      setInterval(refreshQueue, 4000);
-    }
-
-    function refreshQueue() {
-      google.script.run.withSuccessHandler(q => {
-        queue = q || [];
-        document.getElementById('qCount').textContent = queue.length + ' คิว';
-        if (tab === 'queue') render();
-      }).getQueue();
-    }
-
-    function showTab(t) {
-      tab = t;
-      document.getElementById('btnS').className = t === 'search' ? 'py-2 rounded-xl bg-indigo-600 text-sm font-semibold' : 'py-2 rounded-xl bg-slate-800 text-sm font-semibold';
-      document.getElementById('btnQ').className = t === 'queue' ? 'py-2 rounded-xl bg-indigo-600 text-sm font-semibold' : 'py-2 rounded-xl bg-slate-800 text-sm font-semibold';
-      render();
-    }
-
-    function searchYT() {
-      const q = document.getElementById('qInput').value.trim();
-      if (!q) return toast('พิมพ์ชื่อเพลงก่อนกดค้นหา YouTube');
-      toast('กำลังค้นหาบน YouTube...');
-      google.script.run.withSuccessHandler(res => {
-        ytResults = res || [];
-        tab = 'search';
-        render();
-        toast('พบ ' + ytResults.length + ' เพลงจาก YouTube');
-      }).searchYouTube(q);
-    }
-
-    function book(song, next) {
-      const item = { ...song, requestedBy: nameInput.value.trim() || (IS_ADMIN ? 'Admin' : 'แขก') };
-      google.script.run.withSuccessHandler(r => {
-        if (r && r.success) {
-          queue = r.queue;
-          document.getElementById('qCount').textContent = queue.length + ' คิว';
-          toast('จองคิว "' + song.title + '" สำเร็จ!');
-        } else {
-          toast((r && r.message) || 'จองไม่สำเร็จ');
-        }
-      }).addToQueue(item, !!next, SID);
-    }
-
-    function delQ(idx) {
-      queue.splice(idx, 1);
-      google.script.run.updateQueueOrder(queue);
-      render();
-    }
-
-    function render() {
-      const box = document.getElementById('results');
-      if (tab === 'queue') {
-        box.innerHTML = queue.length ? queue.map((s, i) => `
-          <div class="p-3 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-between">
-            <div class="truncate pr-2">
-              <span class="text-sky-400 font-bold mr-2">${i+1}.</span>${s.title}
-              <div class="text-xs text-slate-400">${s.artist||''} ${s.requestedBy ? '• จองโดย: ' + s.requestedBy : ''}</div>
-            </div>
-            ${IS_ADMIN ? `<button onclick="delQ(${i})" class="px-2.5 py-1 rounded-lg bg-rose-600/30 text-rose-300 text-xs">ลบ</button>` : ''}
-          </div>`).join('') : '<p class="text-center text-slate-500 py-10 text-sm">ยังไม่มีเพลงในคิว</p>';
-        return;
-      }
-      const q = document.getElementById('qInput').value.trim().toLowerCase();
-      const source = ytResults || db;
-      const list = ytResults ? source : source.filter(s => !q || (s.title+s.artist+s.id).toLowerCase().includes(q)).slice(0, 40);
-      box.innerHTML = list.map(s => `
-        <div class="p-3 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-between gap-2">
-          <div class="min-w-0 flex-1">
-            <div class="text-sm font-medium truncate">${s.title}</div>
-            <div class="text-xs text-slate-400 truncate">${s.artist||''} <span class="text-sky-400">[${s.type||'VCD'}]</span></div>
-          </div>
-          <button onclick='book(${JSON.stringify(s).replace(/'/g, "&#39;")}, false)' class="px-3 py-1.5 rounded-lg bg-indigo-600 text-xs font-semibold shrink-0">+ จอง</button>
-        </div>`).join('');
-    }
-
-    document.getElementById('qInput').addEventListener('input', () => {
-      ytResults = null;
-      const val = document.getElementById('qInput').value.trim();
-      const m = val.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-      if (m) {
-        book({ id: m[1], title: 'YouTube ('+m[1]+')', artist: 'YouTube', type: 'YOUTUBE', ytId: m[1] }, false);
-        document.getElementById('qInput').value = '';
-      }
-      render();
-    });
-    loadAll();
-  </script>
-</body>
-</html>
+  <div class="flex gap-1.5">
+    <input id="qInput" placeholder="ค้นหาเพลง หรือวางลิงก์ YouTube..." class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+    <button onclick="doYtSearch()" class="px-3.5 rounded-xl bg-rose-600 text-xs font-bold">▶ YT</button>
+  </div>
+  <div class="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-xl text-xs font-semibold">
+    <button id="tSearch" onclick="showTab('s')" class="py-2 rounded-lg bg-indigo-600">🔍 ค้นหาเพลง</button>
+    <button id="tQueue" onclick="showTab('q')" class="py-2 rounded-lg text-slate-400">🎵 คิวกลาง (<span id="qCnt">0</span>)</button>
+  </div>
+  <div id="listBox" class="flex-1 overflow-y-auto space-y-2"></div>
+  <div id="msg" class="fixed bottom-4 left-1/2 -translate-x-1/2 hidden px-4 py-2 rounded-xl bg-emerald-600 text-xs font-semibold shadow-xl"></div>
+<script>
+  const ROLE = "<?= role ?>"; const PIN = "<?= pin ?>"; const SID = "<?= sid ?>";
+  const IS_ADMIN = (ROLE === "admin");
+  let db = [], queue = [], tab = "s";
+  document.getElementById("roleText").textContent = IS_ADMIN ? "โหมดผู้ควบคุม (Admin)" : "โหมดแขก (จองคิวเพลง)";
+  if (IS_ADMIN) document.getElementById("adminDeck").classList.remove("hidden");
+  const nickEl = document.getElementById("nickInput");
+  nickEl.value = localStorage.getItem("kv2_nick") || "";
+  nickEl.oninput = () => localStorage.setItem("kv2_nick", nickEl.value);
+  function toast(t){const m=document.getElementById("msg");m.textContent=t;m.classList.remove("hidden");setTimeout(()=>m.classList.add("hidden"),2200);}
+  function sendCmd(action, value){google.script.run.withSuccessHandler(()=>toast("ส่งคำสั่งแล้ว")).sendRemoteCommand({action,value},PIN,SID);}
+  function showTab(t){tab=t;document.getElementById("tSearch").className=t==="s"?"py-2 rounded-lg bg-indigo-600":"py-2 rounded-lg text-slate-400";document.getElementById("tQueue").className=t==="q"?"py-2 rounded-lg bg-indigo-600":"py-2 rounded-lg text-slate-400";render();}
+  function render(custom){const box=document.getElementById("listBox");
+    if(tab==="q"){box.innerHTML=queue.length?queue.map((s,i)=>`<div class="p-3 rounded-xl bg-slate-900 flex justify-between items-center"><div><div class="text-sm font-medium">${i+1}. ${s.title}</div><div class="text-xs text-slate-400">${s.artist||""} ${s.requestedBy?"• "+s.requestedBy:""}</div></div>${IS_ADMIN?`<button onclick="delQ(${i})" class="px-2 py-1 rounded bg-rose-600/30 text-rose-300 text-xs">ลบ</button>`:""}</div>`).join(""):"<p class='text-center text-xs text-slate-500 py-8'>คิวว่าง</p>";return;}
+    const q=document.getElementById("qInput").value.trim().toLowerCase();
+    const src=custom||db.filter(s=>!q||(s.title||"").toLowerCase().includes(q)||(s.artist||"").toLowerCase().includes(q)).slice(0,40);
+    box.innerHTML=src.map((s,i)=>`<div class="p-3 rounded-xl bg-slate-900 flex justify-between items-center gap-2"><div class="min-w-0"><div class="text-sm font-medium truncate">${s.title}</div><div class="text-xs text-slate-400 truncate">${s.artist||""}</div></div><button data-i="${i}" class="addBtn px-3 py-1.5 rounded-lg bg-indigo-600 text-xs font-semibold shrink-0">+ จอง</button></div>`).join("");
+    box.querySelectorAll(".addBtn").forEach(b=>b.onclick=()=>{const item={...src[Number(b.dataset.i)],requestedBy:nickEl.value.trim()||"แขก"};google.script.run.withSuccessHandler(r=>{if(r&&r.success){queue=r.queue;document.getElementById("qCnt").textContent=queue.length;toast("จองเพลงเข้าคิวแล้ว!");}else toast(r?.message||"จองไม่สำเร็จ");}).addToQueue(item,false,SID);});
+  }
+  function delQ(i){queue.splice(i,1);google.script.run.updateQueueOrder(queue);render();}
+  function doYtSearch(){const q=document.getElementById("qInput").value.trim();if(!q)return;toast("กำลังค้นหา YouTube...");google.script.run.withSuccessHandler(r=>{tab="s";render(r||[]);}).searchYouTube(q);}
+  document.getElementById("qInput").oninput=()=>render();
+  google.script.run.withSuccessHandler(r=>{db=r||[];render();}).getSongDatabase();
+  function poll(){google.script.run.withSuccessHandler(q=>{queue=q||[];document.getElementById("qCnt").textContent=queue.length;if(tab==="q")render();}).getQueue();}
+  poll(); setInterval(poll, 4000);
+</script></body></html>
