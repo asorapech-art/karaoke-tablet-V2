@@ -1,6 +1,7 @@
 /**
- * KARAOKE TABLET V2 — Server Side (Google Apps Script)
- * เชื่อมต่อ Google Sheet SONG_V2 และโฟลเดอร์ VIDEO_V2 พร้อมระบบคิวเสถียร (LockService + CacheService)
+ * KARAOKE TABLET V2.1 PRO — Server Side (Google Apps Script)
+ * รองรับ: SONG_V2 Cache, VIDEO_V2 (VCD/MP4/Preview), YouTube Search API,
+ *       Central Queue + Requester Name, Admin Remote Commands, Room Session Reset
  */
 
 const CONFIG = {
@@ -17,9 +18,10 @@ function doGet(e) {
   const tpl = HtmlService.createTemplateFromFile(templateName);
   tpl.role = (e && e.parameter && e.parameter.role) ? e.parameter.role : "guest";
   tpl.pin = (e && e.parameter && e.parameter.pin) ? e.parameter.pin : "";
+  tpl.sid = (e && e.parameter && e.parameter.sid) ? e.parameter.sid : "";
 
   return tpl.evaluate()
-    .setTitle("Karaoke Tablet V2")
+    .setTitle("Karaoke Tablet V2.1 Pro")
     .addMetaTag("viewport", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no")
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -28,7 +30,34 @@ function doGet(e) {
 function authorize() {
   SpreadsheetApp.openById(CONFIG.SONG_SHEET_ID).getName();
   DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID).getName();
-  Logger.log("Authorize V2 Success!");
+  getOrCreateSessionId();
+  Logger.log("Authorize V2.1 Pro Success!");
+}
+
+function getOrCreateSessionId() {
+  const props = PropertiesService.getScriptProperties();
+  let sid = props.getProperty("ROOM_SESSION_ID");
+  if (!sid) {
+    sid = "S" + Math.floor(100000 + Math.random() * 900000);
+    props.setProperty("ROOM_SESSION_ID", sid);
+  }
+  return sid;
+}
+
+/** รีเซ็ตห้องใหม่ (ล้างคิว + เปลี่ยนรหัสห้องให้ QR เก่าใช้ไม่ได้) */
+function resetRoomSession() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return null;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const sid = "S" + Math.floor(100000 + Math.random() * 900000);
+    props.setProperty("ROOM_SESSION_ID", sid);
+    props.setProperty("KARAOKE_QUEUE_V2", "[]");
+    props.setProperty("REMOTE_CMDS_V2", "[]");
+    return getRoomLinks();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /** สร้างดัชนีไฟล์วิดีโอใน VIDEO_V2 เพื่อให้เปิดเพลงเร็วขึ้น */
@@ -53,10 +82,12 @@ function linkFilesNow() {
 
 function getRoomLinks() {
   const baseUrl = ScriptApp.getService().getUrl();
+  const sid = getOrCreateSessionId();
   return {
+    sessionId: sid,
     tablet: baseUrl,
-    guest: baseUrl + "?page=remote&role=guest",
-    admin: baseUrl + "?page=remote&role=admin&pin=" + CONFIG.ADMIN_PIN
+    guest: baseUrl + "?page=remote&role=guest&sid=" + sid,
+    admin: baseUrl + "?page=remote&role=admin&pin=" + CONFIG.ADMIN_PIN + "&sid=" + sid
   };
 }
 
@@ -94,12 +125,38 @@ function getSongDatabase() {
   return songs;
 }
 
+/** ค้นหาเพลงคาราโอเกะบน YouTube ผ่าน YouTube Data API v3 */
+function searchYouTube(query) {
+  if (!query) return [];
+  try {
+    const res = YouTube.Search.list("id,snippet", {
+      q: String(query).trim() + " karaoke",
+      type: "video",
+      maxResults: 12
+    });
+    return (res.items || []).map(item => ({
+      id: item.id.videoId,
+      ytId: item.id.videoId,
+      title: item.snippet.title,
+      artist: item.snippet.channelTitle,
+      type: "YOUTUBE"
+    }));
+  } catch (e) {
+    Logger.log("YouTube Search Error: " + e.message);
+    return [];
+  }
+}
+
 function getQueue() {
   const raw = PropertiesService.getScriptProperties().getProperty("KARAOKE_QUEUE_V2") || "[]";
   return JSON.parse(raw);
 }
 
-function addToQueue(songItem, playNext) {
+function addToQueue(songItem, playNext, sid) {
+  const currentSid = getOrCreateSessionId();
+  if (sid && sid !== currentSid) {
+    return { success: false, message: "รหัสห้องหมดอายุ กรุณาสแกน QR ใหม่" };
+  }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { success: false, message: "Server busy" };
   try {
@@ -140,16 +197,59 @@ function updateQueueOrder(newQueue) {
   }
 }
 
+/** ส่งคำสั่งควบคุมจากมือถือ Admin มายังแท็บเล็ต */
+function sendRemoteCommand(cmdObj, pin, sid) {
+  if (String(pin) !== CONFIG.ADMIN_PIN) return { success: false, message: "ไม่มีสิทธิ์ผู้ควบคุม" };
+  if (sid && sid !== getOrCreateSessionId()) return { success: false, message: "รหัสห้องหมดอายุ" };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { success: false };
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const cmds = JSON.parse(props.getProperty("REMOTE_CMDS_V2") || "[]");
+    cmds.push({ ...cmdObj, ts: Date.now() });
+    props.setProperty("REMOTE_CMDS_V2", JSON.stringify(cmds.slice(-10)));
+    return { success: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** แท็บเล็ตดึงคิว + คำสั่งรีโมตพร้อมกันใน 1 Request */
+function pollTabletState() {
+  const props = PropertiesService.getScriptProperties();
+  const queue = JSON.parse(props.getProperty("KARAOKE_QUEUE_V2") || "[]");
+  const rawCmds = props.getProperty("REMOTE_CMDS_V2") || "[]";
+  let cmds = [];
+  if (rawCmds !== "[]") {
+    const lock = LockService.getScriptLock();
+    if (lock.tryLock(3000)) {
+      try {
+        cmds = JSON.parse(props.getProperty("REMOTE_CMDS_V2") || "[]");
+        props.setProperty("REMOTE_CMDS_V2", "[]");
+      } finally {
+        lock.releaseLock();
+      }
+    }
+  }
+  return { queue: queue, commands: cmds, sessionId: getOrCreateSessionId() };
+}
+
 function getVideoFileUrl(songId) {
   const folder = DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID);
   const files = folder.getFiles();
   while (files.hasNext()) {
     const f = files.next();
-    if (f.getName().indexOf(String(songId)) === 0) {
+    const name = f.getName();
+    if (name.indexOf(String(songId)) === 0) {
+      const lower = name.toLowerCase();
       return {
         id: f.getId(),
-        name: f.getName(),
+        name: name,
+        isVcd: lower.endsWith(".dat") || lower.endsWith(".mpg") || lower.endsWith(".mpeg"),
+        isHtml5: lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mp3"),
         downloadUrl: "https://drive.google.com/uc?export=download&id=" + f.getId(),
+        previewUrl: "https://drive.google.com/file/d/" + f.getId() + "/preview",
         mimeType: f.getMimeType()
       };
     }
