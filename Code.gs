@@ -7,6 +7,11 @@
 const CONFIG = {
   SONG_SHEET_ID: "1qVLZLkylnXbGPPSqWPl2vJufmheHmsPCM6EP_OmsEUY",
   VIDEO_FOLDER_ID: "17ZWuerKFPGUPZ6-qrG--basD9EDVOezi",
+  SONG_LIBRARY_FOLDER_ID: "1a5wlAQb0qTPGbibrTpoeI__QkQjAzCqO",
+  DEFAULT_FOLDER_IDS: [
+    "17ZWuerKFPGUPZ6-qrG--basD9EDVOezi",
+    "1a5wlAQb0qTPGbibrTpoeI__QkQjAzCqO"
+  ],
   ADMIN_PIN: "2026",
   CACHE_TTL_SEC: 600,
   FILEMAP_NAME: "คาราโอเกะ_v2_filemap.json"
@@ -16,12 +21,18 @@ function getLibraryConfig() {
   const props = PropertiesService.getScriptProperties();
   const raw = props.getProperty("LIBRARY_CONFIG_V2");
   if (raw) {
-    try { return JSON.parse(raw); } catch (e) {}
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.folderIds) && parsed.folderIds.indexOf(CONFIG.SONG_LIBRARY_FOLDER_ID) === -1) {
+        parsed.folderIds.push(CONFIG.SONG_LIBRARY_FOLDER_ID);
+      }
+      return parsed;
+    } catch (e) {}
   }
   return {
     mode: "BOTH",
     sheetId: CONFIG.SONG_SHEET_ID,
-    folderIds: [CONFIG.VIDEO_FOLDER_ID]
+    folderIds: CONFIG.DEFAULT_FOLDER_IDS.slice()
   };
 }
 
@@ -53,7 +64,9 @@ function doGet(e) {
 /** รันครั้งแรกเพื่อขอสิทธิ์เข้าถึง Drive, Sheet และ YouTube */
 function authorize() {
   SpreadsheetApp.openById(CONFIG.SONG_SHEET_ID).getName();
-  DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID).getName();
+  CONFIG.DEFAULT_FOLDER_IDS.forEach(fid => {
+    try { DriveApp.getFolderById(fid).getName(); } catch (e) {}
+  });
   getOrCreateSessionId();
   Logger.log("Authorize V2.2 Pro Success!");
 }
@@ -160,28 +173,37 @@ function getSongDatabase() {
   }
 
   if ((cfg.mode === "FOLDER" || cfg.mode === "BOTH") && cfg.folderIds && cfg.folderIds.length > 0) {
+    const scanFolder = (folder, depth) => {
+      const folderName = folder.getName();
+      const files = folder.getFiles();
+      while (files.hasNext()) {
+        const f = files.next();
+        const name = f.getName();
+        const lower = name.toLowerCase();
+        if (!/\.(mp4|dat|mpg|mpeg|mp3|webm|mkv|avi|wmv)$/.test(lower)) continue;
+        const baseName = name.replace(/\.[^.]+$/, "").trim();
+        if (seen[baseName] || seen[f.getId()]) continue;
+        seen[baseName] = true;
+        const parts = baseName.split(" - ");
+        songs.push({
+          id: baseName,
+          fileId: f.getId(),
+          title: parts.length > 1 ? parts[0].trim() : baseName,
+          artist: parts.length > 1 ? parts.slice(1).join(" - ").trim() : folderName,
+          type: "VCD"
+        });
+      }
+      if (depth < 2) {
+        const subs = folder.getFolders();
+        while (subs.hasNext()) {
+          scanFolder(subs.next(), depth + 1);
+        }
+      }
+    };
+
     cfg.folderIds.forEach(fid => {
       try {
-        const folder = DriveApp.getFolderById(fid);
-        const folderName = folder.getName();
-        const files = folder.getFiles();
-        while (files.hasNext()) {
-          const f = files.next();
-          const name = f.getName();
-          const lower = name.toLowerCase();
-          if (!/\.(mp4|dat|mpg|mpeg|mp3|webm|mkv|avi|wmv)$/.test(lower)) continue;
-          const baseName = name.replace(/\.[^.]+$/, "").trim();
-          if (seen[baseName] || seen[f.getId()]) continue;
-          seen[baseName] = true;
-          const parts = baseName.split(" - ");
-          songs.push({
-            id: baseName,
-            fileId: f.getId(),
-            title: parts.length > 1 ? parts[0].trim() : baseName,
-            artist: parts.length > 1 ? parts.slice(1).join(" - ").trim() : folderName,
-            type: "VCD"
-          });
-        }
+        scanFolder(DriveApp.getFolderById(fid), 0);
       } catch (e) {
         Logger.log("Folder scan error (" + fid + "): " + e.message);
       }
