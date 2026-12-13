@@ -1,7 +1,7 @@
 /**
- * KARAOKE TABLET V2.1 PRO — Server Side (Google Apps Script)
- * รองรับ: SONG_V2 Cache, VIDEO_V2 (VCD/MP4/Preview), YouTube Search API,
- *       Central Queue + Requester Name, Admin Remote Commands, Room Session Reset
+ * KARAOKE TABLET V2.2 PRO — Server Side (Google Apps Script)
+ * รองรับ: อ่านคลังเพลงจาก FOLDER_ID (หลายโฟลเดอร์) หรือ SHEET_ID, YouTube Search API,
+ *       Central Queue + Requester Name + Schedule, Admin Remote Commands, Room Session Reset
  */
 
 const CONFIG = {
@@ -12,6 +12,30 @@ const CONFIG = {
   FILEMAP_NAME: "คาราโอเกะ_v2_filemap.json"
 };
 
+function getLibraryConfig() {
+  const props = PropertiesService.getScriptProperties();
+  const raw = props.getProperty("LIBRARY_CONFIG_V2");
+  if (raw) {
+    try { return JSON.parse(raw); } catch (e) {}
+  }
+  return {
+    mode: "BOTH",
+    sheetId: CONFIG.SONG_SHEET_ID,
+    folderIds: [CONFIG.VIDEO_FOLDER_ID]
+  };
+}
+
+function saveLibraryConfig(cfg) {
+  const clean = {
+    mode: (cfg && cfg.mode) ? String(cfg.mode) : "BOTH",
+    sheetId: (cfg && cfg.sheetId) ? String(cfg.sheetId).trim() : CONFIG.SONG_SHEET_ID,
+    folderIds: Array.isArray(cfg && cfg.folderIds) ? cfg.folderIds.filter(Boolean) : [CONFIG.VIDEO_FOLDER_ID]
+  };
+  PropertiesService.getScriptProperties().setProperty("LIBRARY_CONFIG_V2", JSON.stringify(clean));
+  CacheService.getScriptCache().remove("song_db_v2");
+  return { success: true, config: clean };
+}
+
 function doGet(e) {
   const page = (e && e.parameter && e.parameter.page) ? e.parameter.page : "index";
   const templateName = (page === "remote") ? "remote" : "index";
@@ -21,7 +45,7 @@ function doGet(e) {
   tpl.sid = (e && e.parameter && e.parameter.sid) ? e.parameter.sid : "";
 
   return tpl.evaluate()
-    .setTitle("Karaoke Tablet V2.1 Pro")
+    .setTitle("Karaoke Tablet V2.2 Pro")
     .addMetaTag("viewport", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no")
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -31,7 +55,7 @@ function authorize() {
   SpreadsheetApp.openById(CONFIG.SONG_SHEET_ID).getName();
   DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID).getName();
   getOrCreateSessionId();
-  Logger.log("Authorize V2.1 Pro Success!");
+  Logger.log("Authorize V2.2 Pro Success!");
 }
 
 function getOrCreateSessionId() {
@@ -60,16 +84,21 @@ function resetRoomSession() {
   }
 }
 
-/** สร้างดัชนีไฟล์วิดีโอใน VIDEO_V2 เพื่อให้เปิดเพลงเร็วขึ้น */
+/** สร้างดัชนีไฟล์วิดีโอจากทุก Folder ID ที่ตั้งค่าไว้ */
 function linkFilesNow() {
-  const folder = DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID);
-  const files = folder.getFiles();
+  const cfg = getLibraryConfig();
   const map = {};
-  while (files.hasNext()) {
-    const f = files.next();
-    const code = f.getName().split(".")[0].trim();
-    map[code] = { id: f.getId(), name: f.getName(), mimeType: f.getMimeType() };
-  }
+  (cfg.folderIds || [CONFIG.VIDEO_FOLDER_ID]).forEach(fid => {
+    try {
+      const folder = DriveApp.getFolderById(fid);
+      const files = folder.getFiles();
+      while (files.hasNext()) {
+        const f = files.next();
+        const code = f.getName().split(".")[0].trim();
+        map[code] = { id: f.getId(), name: f.getName(), mimeType: f.getMimeType() };
+      }
+    } catch (e) {}
+  });
   const existing = DriveApp.getFilesByName(CONFIG.FILEMAP_NAME);
   if (existing.hasNext()) {
     existing.next().setContent(JSON.stringify(map));
@@ -77,6 +106,7 @@ function linkFilesNow() {
     DriveApp.createFile(CONFIG.FILEMAP_NAME, JSON.stringify(map), MimeType.PLAIN_TEXT);
   }
   CacheService.getScriptCache().remove("filemap_v2");
+  CacheService.getScriptCache().remove("song_db_v2");
   Logger.log("Linked " + Object.keys(map).length + " video files.");
 }
 
@@ -96,26 +126,65 @@ function getSongDatabase() {
   const cached = cache.get("song_db_v2");
   if (cached) return JSON.parse(cached);
 
-  const ss = SpreadsheetApp.openById(CONFIG.SONG_SHEET_ID);
-  const sheet = ss.getSheetByName("SONG") || ss.getSheets()[0];
-  const rows = sheet.getDataRange().getValues();
-  if (rows.length <= 1) return [];
-
-  const headers = rows[0].map(h => String(h).trim().toUpperCase());
-  const idIdx = Math.max(0, headers.indexOf("ID") !== -1 ? headers.indexOf("ID") : headers.indexOf("CODE"));
-  const titleIdx = headers.indexOf("TITLE") !== -1 ? headers.indexOf("TITLE") : (headers.indexOf("NAME") !== -1 ? headers.indexOf("NAME") : 1);
-  const artistIdx = headers.indexOf("ARTIST") !== -1 ? headers.indexOf("ARTIST") : 2;
-  const typeIdx = headers.indexOf("TYPE");
-
+  const cfg = getLibraryConfig();
   const songs = [];
-  for (let i = 1; i < rows.length; i++) {
-    const id = String(rows[i][idIdx] || "").trim();
-    if (!id) continue;
-    songs.push({
-      id: id,
-      title: String(rows[i][titleIdx] || ""),
-      artist: String(rows[i][artistIdx] || ""),
-      type: typeIdx !== -1 ? String(rows[i][typeIdx] || "VCD") : "VCD"
+  const seen = {};
+
+  if ((cfg.mode === "SHEET" || cfg.mode === "BOTH") && cfg.sheetId) {
+    try {
+      const ss = SpreadsheetApp.openById(cfg.sheetId);
+      const sheet = ss.getSheetByName("SONG") || ss.getSheets()[0];
+      const rows = sheet.getDataRange().getValues();
+      if (rows.length > 1) {
+        const headers = rows[0].map(h => String(h).trim().toUpperCase());
+        const idIdx = Math.max(0, headers.indexOf("ID") !== -1 ? headers.indexOf("ID") : headers.indexOf("CODE"));
+        const titleIdx = headers.indexOf("TITLE") !== -1 ? headers.indexOf("TITLE") : (headers.indexOf("NAME") !== -1 ? headers.indexOf("NAME") : 1);
+        const artistIdx = headers.indexOf("ARTIST") !== -1 ? headers.indexOf("ARTIST") : 2;
+        const typeIdx = headers.indexOf("TYPE");
+
+        for (let i = 1; i < rows.length; i++) {
+          const id = String(rows[i][idIdx] || "").trim();
+          if (!id || seen[id]) continue;
+          seen[id] = true;
+          songs.push({
+            id: id,
+            title: String(rows[i][titleIdx] || ""),
+            artist: String(rows[i][artistIdx] || ""),
+            type: typeIdx !== -1 ? String(rows[i][typeIdx] || "VCD") : "VCD"
+          });
+        }
+      }
+    } catch (e) {
+      Logger.log("Sheet read error: " + e.message);
+    }
+  }
+
+  if ((cfg.mode === "FOLDER" || cfg.mode === "BOTH") && cfg.folderIds && cfg.folderIds.length > 0) {
+    cfg.folderIds.forEach(fid => {
+      try {
+        const folder = DriveApp.getFolderById(fid);
+        const folderName = folder.getName();
+        const files = folder.getFiles();
+        while (files.hasNext()) {
+          const f = files.next();
+          const name = f.getName();
+          const lower = name.toLowerCase();
+          if (!/\.(mp4|dat|mpg|mpeg|mp3|webm|mkv|avi|wmv)$/.test(lower)) continue;
+          const baseName = name.replace(/\.[^.]+$/, "").trim();
+          if (seen[baseName] || seen[f.getId()]) continue;
+          seen[baseName] = true;
+          const parts = baseName.split(" - ");
+          songs.push({
+            id: baseName,
+            fileId: f.getId(),
+            title: parts.length > 1 ? parts[0].trim() : baseName,
+            artist: parts.length > 1 ? parts.slice(1).join(" - ").trim() : folderName,
+            type: "VCD"
+          });
+        }
+      } catch (e) {
+        Logger.log("Folder scan error (" + fid + "): " + e.message);
+      }
     });
   }
 
@@ -125,7 +194,6 @@ function getSongDatabase() {
   return songs;
 }
 
-/** ค้นหาเพลงคาราโอเกะบน YouTube ผ่าน YouTube Data API v3 */
 function searchYouTube(query) {
   if (!query) return [];
   try {
@@ -197,7 +265,6 @@ function updateQueueOrder(newQueue) {
   }
 }
 
-/** ส่งคำสั่งควบคุมจากมือถือ Admin มายังแท็บเล็ต */
 function sendRemoteCommand(cmdObj, pin, sid) {
   if (String(pin) !== CONFIG.ADMIN_PIN) return { success: false, message: "ไม่มีสิทธิ์ผู้ควบคุม" };
   if (sid && sid !== getOrCreateSessionId()) return { success: false, message: "รหัสห้องหมดอายุ" };
@@ -215,7 +282,6 @@ function sendRemoteCommand(cmdObj, pin, sid) {
   }
 }
 
-/** แท็บเล็ตดึงคิว + คำสั่งรีโมตพร้อมกันใน 1 Request */
 function pollTabletState() {
   const props = PropertiesService.getScriptProperties();
   const queue = JSON.parse(props.getProperty("KARAOKE_QUEUE_V2") || "[]");
@@ -235,24 +301,38 @@ function pollTabletState() {
   return { queue: queue, commands: cmds, sessionId: getOrCreateSessionId() };
 }
 
-function getVideoFileUrl(songId) {
-  const folder = DriveApp.getFolderById(CONFIG.VIDEO_FOLDER_ID);
-  const files = folder.getFiles();
-  while (files.hasNext()) {
-    const f = files.next();
+function getVideoFileUrl(songId, directFileId) {
+  const buildResult = (f) => {
     const name = f.getName();
-    if (name.indexOf(String(songId)) === 0) {
-      const lower = name.toLowerCase();
-      return {
-        id: f.getId(),
-        name: name,
-        isVcd: lower.endsWith(".dat") || lower.endsWith(".mpg") || lower.endsWith(".mpeg"),
-        isHtml5: lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mp3"),
-        downloadUrl: "https://drive.google.com/uc?export=download&id=" + f.getId(),
-        previewUrl: "https://drive.google.com/file/d/" + f.getId() + "/preview",
-        mimeType: f.getMimeType()
-      };
-    }
+    const lower = name.toLowerCase();
+    return {
+      id: f.getId(),
+      name: name,
+      isVcd: lower.endsWith(".dat") || lower.endsWith(".mpg") || lower.endsWith(".mpeg"),
+      isHtml5: lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mp3"),
+      downloadUrl: "https://drive.google.com/uc?export=download&id=" + f.getId(),
+      previewUrl: "https://drive.google.com/file/d/" + f.getId() + "/preview",
+      mimeType: f.getMimeType()
+    };
+  };
+
+  if (directFileId) {
+    try { return buildResult(DriveApp.getFileById(directFileId)); } catch (e) {}
+  }
+
+  const cfg = getLibraryConfig();
+  const folders = (cfg.folderIds && cfg.folderIds.length) ? cfg.folderIds : [CONFIG.VIDEO_FOLDER_ID];
+  for (let i = 0; i < folders.length; i++) {
+    try {
+      const folder = DriveApp.getFolderById(folders[i]);
+      const files = folder.getFiles();
+      while (files.hasNext()) {
+        const f = files.next();
+        if (f.getName().indexOf(String(songId)) === 0) {
+          return buildResult(f);
+        }
+      }
+    } catch (e) {}
   }
   return null;
 }
